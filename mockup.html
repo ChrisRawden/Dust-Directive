@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #080810; display: flex; justify-content: center; align-items: center; min-height: 100vh; font-family: 'Courier New', monospace; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1200" height="700"></canvas>
+<script>
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+const W = 1200, H = 700;
+
+// ── colours ──────────────────────────────────────────
+const COL = {
+  bg:        '#0d0d1a',
+  panel:     '#111122',
+  border:    '#2a2a4a',
+  topbar:    '#0a0a18',
+  floor:     '#3a3a4a',
+  wall:      '#1a0f05',
+  wallBdr:   '#5a3a1a',
+  lowCover:  '#4a5a2a',
+  highCover: '#2a1f3a',
+  door:      '#7a5a3a',
+  objective: '#2a5a2a',
+  terminal:  '#1a3a5a',
+  fog:       'rgba(0,0,0,0.72)',
+  gridLine:  'rgba(255,255,255,0.04)',
+  playerU:   '#4488ff',
+  enemyU:    '#ff4444',
+  vipU:      '#ff8800',
+  moveHL:    'rgba(100,150,255,0.25)',
+  atkHL:     'rgba(255,80,80,0.35)',
+  selected:  '#ffdd00',
+  textMain:  '#e0e0f0',
+  textDim:   '#7070a0',
+  textRed:   '#ff6060',
+  textGreen: '#60ff80',
+  textGold:  '#ffcc44',
+  apBar:     '#44aaff',
+  hpBarHi:   '#44dd66',
+  hpBarMid:  '#ddaa22',
+  hpBarLo:   '#dd3322',
+  moraleBar: '#aa44ff',
+  btnBg:     '#1a1a2e',
+  btnHover:  '#2a2a4a',
+  btnBorder: '#3a3a6a',
+  btnActive: '#2244aa',
+};
+
+function rect(x,y,w,h,fill,stroke,sw=1){
+  ctx.fillStyle=fill; ctx.fillRect(x,y,w,h);
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=sw;ctx.strokeRect(x+.5,y+.5,w-1,h-1);}
+}
+function text(str,x,y,col,size=12,align='left'){
+  ctx.fillStyle=col;ctx.font=`${size}px 'Courier New',monospace`;ctx.textAlign=align;ctx.fillText(str,x,y);
+}
+function bar(x,y,w,h,pct,col,bg='#222233'){
+  rect(x,y,w,h,bg);
+  rect(x,y,Math.round(w*pct),h,col);
+  ctx.strokeStyle='#3a3a5a';ctx.lineWidth=1;ctx.strokeRect(x+.5,y+.5,w-1,h-1);
+}
+function pill(x,y,w,h,fill,label,labelCol='#e0e0f0',dimmed=false){
+  ctx.globalAlpha = dimmed ? 0.4 : 1;
+  rect(x,y,w,h,fill,COL.btnBorder);
+  text(label,x+w/2,y+h/2+4,labelCol,10,'center');
+  ctx.globalAlpha=1;
+}
+
+// ── layout constants ──────────────────────────────────
+const MX=200, MY=40, TW=32, TH=32, COLS=24, ROWS=18;
+const MWPX=COLS*TW, MHPX=ROWS*TH; // 768×576
+const RPANX=MX+MWPX; // 968
+const RPANW=W-RPANX;  // 232
+
+// ══════════════════════════════════════════════════════
+// 1. BACKGROUND PANELS
+// ══════════════════════════════════════════════════════
+rect(0,0,W,H,COL.bg);
+
+// top bar
+rect(0,0,W,MY,COL.topbar,COL.border);
+
+// left panel
+rect(0,MY,MX,MHPX+4,COL.panel,COL.border);
+
+// right panel
+rect(RPANX,MY,RPANW,MHPX+4,COL.panel,COL.border);
+
+// bottom bar
+rect(0,MY+MHPX,W,H-(MY+MHPX),COL.panel,COL.border);
+
+// ══════════════════════════════════════════════════════
+// 2. TOP BAR
+// ══════════════════════════════════════════════════════
+text('TURN  7',18,26,COL.textGold,13);
+// phase badge
+rect(110,8,120,24,'#1a3322',COL.textGreen);
+text('● PLAYER PHASE',120,24,COL.textGreen,11);
+text('MISSION 1 · Eliminate Sterner Regnix',MX+20,26,COL.textDim,11);
+text('20 TURNS MAX',W-20,26,COL.textRed,11,'right');
+
+// ══════════════════════════════════════════════════════
+// 3. MAP TILES  (simplified 24×18 sample)
+// ══════════════════════════════════════════════════════
+// map encoding  (W=wall, .=floor, C=low, H=high, D=door, O=obj, T=term, f=fog)
+const MAP = [
+  'WWWWWWWWWWWWWWWWWWWWWWWW',
+  'W......................W',
+  'W.WWWWDWW..WWDWWWW....W',
+  'W.W..........W........W',
+  'W.W.CC.......W.CC.....W',
+  'W.WWWWWWW..WWWWWWW....W',
+  'W......................W',
+  'WWWWW...........WWWWW.W',
+  'W...W...........W...W.W',
+  'W...D.HH...HH...D...W.W',
+  'W...W...........W...W.W',
+  'WWWWW...........WWWWW.W',
+  'W......................W',
+  'W.WWWWWWWWWWWWWWW.....W',
+  'W.W.............HH....W',
+  'W.W....O..............W',
+  'W.WWWWWWWWWWWWWWW.....W',
+  'WWWWWWWWWWWWWWWWWWWWWWWW',
+];
+
+// tiles that are "fogged"  (col >= 15 → fog)
+// valid move range: a few tiles around player unit at (3,1)
+const moveSet = new Set(['3,1','4,1','5,1','3,2','4,2','3,3','2,1']);
+const atkSet  = new Set(['14,9']); // enemy in sight
+
+for(let row=0;row<ROWS;row++){
+  for(let col=0;col<COLS;col++){
+    const ch  = MAP[row]?.[col] ?? 'W';
+    const px  = MX + col*TW;
+    const py  = MY + row*TH;
+    const foggy = col >= 15 && row >= 7;
+    const inMove = moveSet.has(`${col},${row}`);
+    const inAtk  = atkSet.has(`${col},${row}`);
+
+    // base tile colour
+    let fill = COL.floor;
+    if(ch==='W'){ fill=COL.wall; }
+    else if(ch==='C'){ fill=COL.lowCover; }
+    else if(ch==='H'){ fill=COL.highCover; }
+    else if(ch==='D'){ fill=COL.door; }
+    else if(ch==='O'){ fill=COL.objective; }
+    else if(ch==='T'){ fill=COL.terminal; }
+
+    if(foggy) fill='#111118';
+    rect(px,py,TW,TH,fill);
+
+    // wall details
+    if(ch==='W' && !foggy){
+      ctx.strokeStyle=COL.wallBdr;ctx.lineWidth=1;
+      ctx.strokeRect(px+.5,py+.5,TW-1,TH-1);
+    }
+    // crate shape on low cover
+    if(ch==='C' && !foggy){
+      rect(px+6,py+6,TW-12,TH-12,'#3a4a1a');
+      ctx.strokeStyle='#6a7a3a';ctx.lineWidth=1;
+      ctx.strokeRect(px+6.5,py+6.5,TW-13,TH-13);
+    }
+    // tall block on high cover
+    if(ch==='H' && !foggy){
+      rect(px+4,py+2,TW-8,TH-4,'#1a1028');
+      ctx.strokeStyle='#4a3a6a';ctx.lineWidth=1;
+      ctx.strokeRect(px+4.5,py+2.5,TW-9,TH-5);
+    }
+    // door detail
+    if(ch==='D' && !foggy){
+      ctx.strokeStyle='#aa8855';ctx.lineWidth=2;
+      ctx.strokeRect(px+3.5,py+3.5,TW-7,TH-7);
+      ctx.beginPath();ctx.moveTo(px+TW/2,py+4);ctx.lineTo(px+TW/2,py+TH-4);
+      ctx.stroke();
+    }
+    // objective glow
+    if(ch==='O'){
+      ctx.fillStyle='rgba(60,180,80,0.2)';ctx.fillRect(px,py,TW,TH);
+      text('★',px+TW/2,py+TH/2+5,'#60ff80',14,'center');
+    }
+
+    // move highlight
+    if(inMove){
+      ctx.fillStyle=COL.moveHL;ctx.fillRect(px,py,TW,TH);
+      ctx.strokeStyle='rgba(100,160,255,0.6)';ctx.lineWidth=1;
+      ctx.strokeRect(px+.5,py+.5,TW-1,TH-1);
+    }
+    // attack highlight
+    if(inAtk){
+      ctx.fillStyle=COL.atkHL;ctx.fillRect(px,py,TW,TH);
+      ctx.strokeStyle='rgba(255,80,80,0.8)';ctx.lineWidth=2;
+      ctx.strokeRect(px+.5,py+.5,TW-1,TH-1);
+    }
+
+    // grid lines
+    ctx.strokeStyle=COL.gridLine;ctx.lineWidth=1;
+    ctx.strokeRect(px+.5,py+.5,TW-1,TH-1);
+  }
+}
+
+// ── explored-but-not-visible fog overlay ───────────────
+// already handled by dark fill; add a right-half dim strip
+ctx.fillStyle='rgba(0,0,0,0.55)';
+ctx.fillRect(MX+15*TW, MY+7*TH, 9*TW, 11*TH);
+
+// ══════════════════════════════════════════════════════
+// 4. UNITS
+// ══════════════════════════════════════════════════════
+function drawUnit(gx,gy,col,label,selected=false,kneeling=false,hpPct=1){
+  const cx=MX+gx*TW+TW/2, cy=MY+gy*TH+TH/2, r=11;
+  // selection ring
+  if(selected){
+    ctx.strokeStyle=COL.selected;ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(cx,cy,r+4,0,Math.PI*2);ctx.stroke();
+  }
+  // body circle
+  ctx.fillStyle=col;ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,0.3)';ctx.lineWidth=1;ctx.stroke();
+  // facing wedge (pointing right)
+  ctx.fillStyle='rgba(255,255,255,0.5)';
+  ctx.beginPath();ctx.moveTo(cx,cy);
+  ctx.arc(cx,cy,r,-.35,.35);ctx.closePath();ctx.fill();
+  // label
+  ctx.fillStyle='#fff';ctx.font="bold 8px 'Courier New'";ctx.textAlign='center';
+  ctx.fillText(label,cx,cy+3);
+  // tiny HP bar
+  const bw=TW-4, bh=3;
+  bar(MX+gx*TW+2,MY+gy*TH+TH-5,bw,bh,hpPct,
+      hpPct>0.5?COL.hpBarHi:hpPct>0.25?COL.hpBarMid:COL.hpBarLo);
+  // kneeling indicator
+  if(kneeling){
+    ctx.fillStyle='#aaaaff';ctx.font="7px 'Courier New'";ctx.textAlign='center';
+    ctx.fillText('▼',cx,cy-r-2);
+  }
+}
+
+// player squad  (col 3–6, rows 1–4)
+drawUnit(3,1,COL.playerU,'SGT',true,false,0.85);   // selected
+drawUnit(5,4,COL.playerU,'CPL',false,true,0.55);   // kneeling
+drawUnit(2,6,COL.playerU,'PVT',false,false,1.0);
+drawUnit(4,6,COL.playerU,'SPT',false,false,0.30);  // low HP
+
+// enemies (visible side)
+drawUnit(7,9,COL.enemyU,'DRD',false,false,0.70);
+drawUnit(10,8,COL.enemyU,'DRD',false,false,1.0);
+drawUnit(11,6,COL.enemyU,'DRD',false,false,0.90);
+drawUnit(14,9,COL.enemyU,'DRD',false,false,0.60);  // in attack range
+
+// VIP  Regnix (deeper in map)
+drawUnit(7,15,COL.vipU,'VIP',false,false,1.0);
+
+// floating damage text
+ctx.fillStyle='#ff8844';ctx.font="bold 14px 'Courier New'";ctx.textAlign='center';
+ctx.globalAlpha=0.9;
+ctx.fillText('-7',MX+10.5*TW+TW/2,MY+8*TH-8);
+ctx.globalAlpha=1;
+
+// MISS text
+ctx.fillStyle='#cccccc';ctx.font="bold 11px 'Courier New'";ctx.textAlign='center';
+ctx.globalAlpha=0.7;
+ctx.fillText('MISS',MX+7.5*TW,MY+9*TH-14);
+ctx.globalAlpha=1;
+
+// alert flash
+const ax=MX+11*TW+TW/2, ay=MY+6*TH+4;
+ctx.fillStyle='#ffdd00';ctx.font="bold 16px 'Courier New'";ctx.textAlign='center';
+ctx.fillText('!',ax,ay);
+
+// ══════════════════════════════════════════════════════
+// 5. LEFT PANEL — Squad Roster
+// ══════════════════════════════════════════════════════
+text('◈ SQUAD',10,MY+18,COL.textGold,11);
+ctx.strokeStyle=COL.border;ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(4,MY+24);ctx.lineTo(MX-4,MY+24);ctx.stroke();
+
+const squad=[
+  {name:'Sgt. Kane', hp:17,maxHp:20,ap:5,maxAp:10,morale:72,weapon:'Laser Rifle',selected:true},
+  {name:'Cpl. Vasquez',hp:11,maxHp:18,ap:10,maxAp:10,morale:58,weapon:'Auto Cannon',selected:false},
+  {name:'Pvt. Okoro',  hp:20,maxHp:20,ap:8,maxAp:8, morale:85,weapon:'Plasma Pistol',selected:false},
+  {name:'Spt. Chen',   hp:4, maxHp:16,ap:6,maxAp:12,morale:22,weapon:'Grenade ×2',selected:false},
+];
+
+squad.forEach((u,i)=>{
+  const sy=MY+32+i*138;
+  const active=u.selected;
+  rect(4,sy,MX-8,128,active?'#1a2040':'#0f0f1e',active?COL.selected:COL.border);
+
+  // name
+  text(u.name,10,sy+16,active?COL.textGold:COL.textMain,10);
+  // weapon
+  text('⚡ '+u.weapon,10,sy+29,COL.textDim,9);
+
+  // HP bar
+  text('HP',10,sy+48,COL.textDim,8);
+  const hpPct=u.hp/u.maxHp;
+  bar(28,sy+38,MX-36,10,hpPct,hpPct>0.5?COL.hpBarHi:hpPct>0.25?COL.hpBarMid:COL.hpBarLo);
+  text(`${u.hp}/${u.maxHp}`,MX-10,sy+48,COL.textDim,8,'right');
+
+  // AP bar
+  text('AP',10,sy+70,COL.textDim,8);
+  bar(28,sy+60,MX-36,10,u.ap/u.maxAp,COL.apBar);
+  text(`${u.ap}/${u.maxAp}`,MX-10,sy+70,COL.textDim,8,'right');
+
+  // Morale bar
+  text('MR',10,sy+92,COL.textDim,8);
+  const mrCol=u.morale<30?'#ff4444':u.morale<60?'#ddaa22':COL.moraleBar;
+  bar(28,sy+82,MX-36,10,u.morale/100,mrCol);
+  text(`${u.morale}`,MX-10,sy+92,COL.textDim,8,'right');
+
+  // panic warning
+  if(u.morale<30){
+    rect(4,sy+102,MX-8,22,'#3a0000','#ff4444');
+    text('⚠ PANIC RISK',MX/2,sy+116,COL.textRed,9,'center');
+  }
+});
+
+// ══════════════════════════════════════════════════════
+// 6. RIGHT PANEL — Turn Log
+// ══════════════════════════════════════════════════════
+text('◈ COMBAT LOG',RPANX+8,MY+18,COL.textGold,11);
+ctx.strokeStyle=COL.border;ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(RPANX+4,MY+24);ctx.lineTo(W-4,MY+24);ctx.stroke();
+
+const logEntries=[
+  {col:'#ff8844',str:'Droid-3 fires Snap at Kane'},
+  {col:'#aaaaaa',str:'→ MISS (blocked by wall)'},
+  {col:'#60ff80',str:'Kane fires Aimed → Droid-2'},
+  {col:'#ff8844',str:'→ HIT!  7 damage'},
+  {col:'#ffcc44',str:'Vasquez fires Auto Burst'},
+  {col:'#ff8844',str:'→ HIT! 4  MISS  HIT! 3'},
+  {col:'#ff4444',str:'Droid-1 is DEAD'},
+  {col:'#aa44ff',str:'Morale: Vasquez +10 → 68'},
+];
+logEntries.forEach((e,i)=>{
+  text(e.str, RPANX+8, MY+42+i*22, e.col, 9);
+});
+
+// turn divider
+ctx.strokeStyle=COL.border;ctx.lineWidth=1;
+ctx.setLineDash([4,4]);
+ctx.beginPath();ctx.moveTo(RPANX+4,MY+222);ctx.lineTo(W-4,MY+222);ctx.stroke();
+ctx.setLineDash([]);
+text('── Turn 6 ──',RPANX+RPANW/2,MY+234,COL.textDim,9,'center');
+
+const logEntries2=[
+  {col:'#60ff80',str:'Okoro opens door (E wing)'},
+  {col:'#4488ff',str:'Chen throws Grenade!'},
+  {col:'#ff8844',str:'→ Droid-4 takes 11 dmg'},
+  {col:'#ff8844',str:'→ Cover destroyed'},
+];
+logEntries2.forEach((e,i)=>{
+  text(e.str, RPANX+8, MY+250+i*22, e.col, 9);
+});
+
+// ══════════════════════════════════════════════════════
+// 7. BOTTOM BAR — Selected Unit + Action Buttons
+// ══════════════════════════════════════════════════════
+const BY=MY+MHPX+4;
+// selected unit block
+rect(4,BY+6,210,68,COL.btnBg,COL.btnBorder);
+text('Sgt. Kane',10,BY+20,COL.textGold,12);
+text('Laser Rifle  ·  Acc +15',10,BY+34,COL.textDim,9);
+text('HP  17/20',10,BY+50,COL.textMain,9);
+text('AP  5/10',10,BY+64,COL.textMain,9);
+text('Morale  72',110,BY+50,COL.textMain,9);
+text('KNEELING',110,BY+64,COL.textDim,9);
+
+// action buttons
+const btns=[
+  {label:'MOVE',  ap:'1/tile',active:false,dim:false},
+  {label:'SNAP',  ap:'3 AP',  active:false,dim:false},
+  {label:'AIMED', ap:'5 AP',  active:true, dim:false},
+  {label:'AUTO',  ap:'4 AP',  active:false,dim:false},
+  {label:'GRENADE',ap:'3 AP', active:false,dim:true },
+  {label:'KNEEL', ap:'1 AP',  active:false,dim:false},
+];
+btns.forEach((b,i)=>{
+  const bx=222+i*116, bw=110, bh=68;
+  const bg=b.active?COL.btnActive:COL.btnBg;
+  rect(bx,BY+6,bw,bh,bg,b.active?COL.selected:COL.btnBorder);
+  ctx.globalAlpha=b.dim?0.35:1;
+  text(b.label,bx+bw/2,BY+36,b.active?COL.selected:COL.textMain,12,'center');
+  text(b.ap,bx+bw/2,BY+54,COL.textDim,9,'center');
+  ctx.globalAlpha=1;
+});
+
+// end turn button
+const etx=W-116, etw=108;
+rect(etx,BY+6,etw,68,'#1a0a0a','#ff4444',2);
+text('END',etx+etw/2,BY+36,COL.textRed,14,'center');
+text('TURN',etx+etw/2,BY+54,COL.textRed,14,'center');
+
+// ── right-click tooltip ──
+const ttx=MX+14*TW+4, tty=MY+9*TH-40;
+rect(ttx,tty,132,36,'#111133','#4466cc',1);
+text('Tile: FLOOR',ttx+6,tty+14,'#aaccff',9);
+text('Enemy in range (8 tiles)',ttx+6,tty+28,'#ff9966',9);
+
+</script>
+</body>
+</html>
